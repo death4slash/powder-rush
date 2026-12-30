@@ -10,6 +10,8 @@ export const COUNTDOWN_SECONDS = 3;
 export const RACE_SECONDS = 200; // hard cap
 export const AFTER_FIRST_FINISH = 30; // everyone else gets this long once someone crosses the line
 export const RESULTS_SECONDS = 12;
+/** once two or more riders and at least half the lobby are ready, the race starts after this long even if some riders aren't */
+export const LOBBY_WAIT_SECONDS = 15;
 
 export type Phase = "lobby" | "countdown" | "race" | "results";
 
@@ -47,6 +49,10 @@ export interface RosterMsg {
   seed: number;
   players: RosterPlayer[];
   results: ResultRow[] | null;
+  /** the rider who can start the race early and switch computer racers on or off */
+  host: number;
+  /** seconds until the lobby starts the race with the riders who are ready, or null */
+  autoStart: number | null;
 }
 export type ServerJson =
   | { t: "welcome"; id: number; room: string }
@@ -58,7 +64,8 @@ export type ClientJson =
   | { t: "ready"; on: boolean }
   | { t: "bots"; on: boolean }
   | { t: "skin"; id: number }
-  | { t: "flips"; n: number };
+  | { t: "flips"; n: number }
+  | { t: "start" };
 
 // ---------- binary: one racer's state ----------
 export const F_AIR = 1, F_CRASH = 2, F_BOOST = 4, F_FINISHED = 8, F_GHOST = 16, F_DRAFT = 32, F_TUCK = 64;

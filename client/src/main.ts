@@ -2,7 +2,7 @@
 import "./style.css";
 import * as THREE from "three";
 import { Course } from "../../shared/course.ts";
-import { draftFactor, newSled, stepSled, SLED, type SledEvent, type SledState } from "../../shared/sled.ts";
+import { bumpRiders, draftFactor, newSled, stepSled, SLED, type SledEvent, type SledState } from "../../shared/sled.ts";
 import { laneX } from "../../shared/room.ts";
 import { BotBrain } from "../../shared/bot.ts";
 import {
@@ -270,6 +270,8 @@ function stepOwn() {
   const ev: SledEvent[] = [];
   const draft = draftFactor(me, others.values());
   stepSled(course, me, input, DT, ev, draft);
+  // others are drawn a moment in the past: bump against where they are now
+  bumpRiders(me, [...others.values()].map((o) => ({ ...o, s: o.s + o.speed * 0.12 })), ev);
   for (const e of ev) onSledEvent(e);
   simTick++;
   if (simTick % SEND_EVERY === 0) {
@@ -303,6 +305,11 @@ function onSledEvent(e: SledEvent) {
     audio.play("crash");
     shake = 0.6;
     emit(pos, 40, 7, 5, tmpF, me.speed * 0.4);
+  } else if (e.type === "bump") {
+    toast("BUMP!", "Slowed down", true);
+    audio.play("land", 1, 0.7);
+    shake = 0.25;
+    emit(pos, 14, 4, 3, tmpF, me.speed * 0.3);
   } else if (e.type === "coin") {
     view.hideCoin(e.index);
     coinStreak = coinStreakT > 0 ? coinStreak + 1 : 0;
@@ -460,6 +467,7 @@ function updateHud(states: Map<number, RacerState>, now: number, dt: number) {
 const lobbyEl = $("lobby"), headEl = $("lobby-head"), subEl = $("lobby-sub"), listEl = $("lobby-list");
 const readyBtn = $("ready-btn") as HTMLButtonElement;
 const botsBox = $("bots") as HTMLInputElement;
+const startBtn = $("start-btn") as HTMLButtonElement;
 function esc(s: string) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!); }
 
 function renderLobby() {
@@ -471,6 +479,12 @@ function renderLobby() {
   controls.enabled = !show && !settingsOpen;
   const mine = myEntry();
   botsBox.checked = net.bots;
+  const host = net.isHost || net.practice;
+  botsBox.disabled = !host;
+  $("bots-row").classList.toggle("locked", !host);
+  $("bots-note").textContent = host ? "(fill the start line to 4, for everyone)" : `(${net.roster.find((p) => p.id === net.host)?.name ?? "the host"} decides)`;
+  const humansNow = net.roster.filter((p) => !p.bot);
+  startBtn.classList.toggle("show", phase === "lobby" && net.isHost && !net.practice && humansNow.length > 1 && humansNow.some((p) => p.ready && p.id !== net.id));
   readyBtn.style.display = phase === "lobby" || phase === "countdown" ? "" : "none";
   readyBtn.textContent = mine?.ready ? "Not ready" : "Ready";
   readyBtn.classList.toggle("on", !!mine?.ready);
@@ -489,13 +503,20 @@ function renderLobby() {
     if (phase === "countdown") { headEl.textContent = "Race starting"; subEl.textContent = "You'll join the next race."; }
     else if (phase === "race") { headEl.textContent = "Race in progress"; subEl.textContent = "You'll join the next race."; }
     else {
-      headEl.textContent = humans.length > 1 ? "Waiting for riders" : net.practice ? "Practice run" : "Waiting for riders";
-      subEl.textContent = humans.every((p) => p.ready) ? "Starting…" : humans.length > 1 ? "The race starts when everyone is ready." : net.practice ? "Race the computer. Tick Ready to start." : "Tick Ready to start. Friends who open the game join this race.";
+      const readyCount = humans.filter((p) => p.ready).length;
+      headEl.textContent = net.practice ? "Practice run" : humans.length > 1 ? `Lobby · ${readyCount} of ${humans.length} ready` : "Lobby";
+      const auto = net.autoStartAt ? Math.ceil(Math.max(0, net.autoStartAt - performance.now()) / 1000) : 0;
+      subEl.textContent = humans.every((p) => p.ready) ? "Starting…"
+        : auto ? `Starting in ${auto}s with the riders who are ready.`
+        : humans.length > 1 ? (net.isHost ? "The race starts when everyone is ready, or press Start now." : "The race starts when everyone is ready, or when the host starts it.")
+        : net.practice ? "Race the computer. Tick Ready to start." : "Tick Ready to start. Friends who open the game in this voice channel join this lobby.";
     }
     listEl.innerHTML = humans.map((p) => `<li class="${p.id === net.id ? "me" : ""}">
-      <span class="dot" style="background:${hex(p.color)}"></span><span class="name">${esc(p.name)}${p.id === net.id ? " (you)" : ""}</span>
+      <span class="dot" style="background:${hex(p.color)}"></span><span class="name">${esc(p.name)}${p.id === net.id ? " (you)" : ""}${p.id === net.host && humans.length > 1 ? '<span class="host">HOST</span>' : ""}</span>
       <span class="extra">${esc(SKINS[p.skin]?.name ?? "")}</span>
-      <span class="state ${p.ready ? "ok" : ""}">${p.ready ? "Ready" : "…"}</span></li>`).join("")
+      ${phase === "race" || phase === "countdown"
+        ? `<span class="state ${p.racing ? "ok" : "watch"}">${p.racing ? "Racing" : "Next race"}</span>`
+        : `<span class="state ${p.ready ? "ok" : ""}">${p.ready ? "Ready" : "Not ready"}</span>`}</li>`).join("")
       + (net.bots && humans.length < 4 ? `<li><span class="name extra">+ ${4 - humans.length} computer racer${4 - humans.length > 1 ? "s" : ""}</span></li>` : "");
   }
   renderSkins();
@@ -521,6 +542,7 @@ $("skins").addEventListener("click", (e) => {
 });
 readyBtn.addEventListener("click", () => { audio.start(); net.setReady(!myEntry()?.ready); });
 botsBox.addEventListener("change", () => net.setBots(botsBox.checked));
+startBtn.addEventListener("click", () => { audio.start(); net.startNow(); });
 
 // ---------- settings ----------
 const settings = store.get("pr-settings", { sensitivity: 1, tilt: false, tiltFlip: false, music: 0.4, sfx: 0.8, muted: false });
@@ -598,7 +620,7 @@ async function start() {
   attach(online);
   const fallback = () => { if (net === online && !online.welcomed) { online.close(); attach(new RaceNet({ url: null, room: "practice", name: "You", touch, skin: profile.skin })); } };
   online.onClose = () => fallback();
-  setTimeout(fallback, 2500);
+  setTimeout(fallback, 5000);
 }
 // net exists from the start so the loop can run; replaced as soon as we connect
 attach(new RaceNet({ url: null, room: "boot", name: "You", touch: controls.isTouch, skin: profile.skin }));
@@ -688,7 +710,7 @@ function frame(now: number) {
 
   audio.sled(mySt?.speed ?? 0, Math.min(1, Math.abs(me?.vx ?? 0) / 8), !(me?.air ?? true), phase === "race" && !!mySt && !me?.finished, !!me?.tuck);
   updateHud(states, now, dt);
-  if (lastRoster && (phase === "results" || phase === "countdown")) lobbyTick(now);
+  if (lastRoster && (phase === "results" || phase === "countdown" || (phase === "lobby" && net.autoStartAt))) lobbyTick(now);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }

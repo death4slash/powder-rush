@@ -1,10 +1,10 @@
 // One race room. The server runs one per Discord launch; the page runs one by
 // itself for practice when there's no server. It only needs something to send through.
 import { Course, HALF_WIDTH } from "./course.ts";
-import { newSled, stepSled, draftFactor, type SledState } from "./sled.ts";
+import { newSled, stepSled, draftFactor, bumpRiders, type SledState } from "./sled.ts";
 import { BotBrain } from "./bot.ts";
 import {
-  TICK_RATE, SEND_EVERY, MAX_PLAYERS, MIN_RACERS, COUNTDOWN_SECONDS, RACE_SECONDS, AFTER_FIRST_FINISH, RESULTS_SECONDS,
+  TICK_RATE, SEND_EVERY, MAX_PLAYERS, MIN_RACERS, COUNTDOWN_SECONDS, RACE_SECONDS, AFTER_FIRST_FINISH, RESULTS_SECONDS, LOBBY_WAIT_SECONDS,
   PLAYER_COLORS, SKINS, BOT_NAMES, F_AIR, F_CRASH, F_BOOST, F_FINISHED, F_GHOST, F_TUCK,
   decodeState, encodeSnapshot,
   type Phase, type RacerState, type ResultRow, type RosterMsg, type ServerJson,
@@ -56,7 +56,9 @@ export class Room {
   course: Course | null = null;
   tick = 0;
   bytesSent = 0;
+  hostId = 0;
   private phaseEnd = 0; // tick when the countdown, race or results end
+  private lobbyEnd = 0; // tick when the lobby starts with whoever is ready (0 = not counting)
   private raceStart = 0;
   private finishCount = 0;
   private results: ResultRow[] | null = null;
@@ -89,6 +91,7 @@ export class Room {
     const color = PLAYER_COLORS.find((c) => !used.has(c)) ?? PLAYER_COLORS[id % PLAYER_COLORS.length];
     const m: Member = { id, name: name.slice(0, 32) || `Rider ${id}`, color, skin: validSkin(skin), conn, ready: false, touch };
     this.members.set(id, m);
+    if (!this.members.has(this.hostId)) this.hostId = id;
     this.send(m, { t: "welcome", id, room: this.id });
     this.checkReady();
     this.broadcastRoster();
@@ -98,6 +101,7 @@ export class Room {
   leave(m: Member) {
     this.members.delete(m.id);
     this.racers.delete(m.id);
+    if (m.id === this.hostId) this.hostId = [...this.members.keys()].sort((a, b) => a - b)[0] ?? 0;
     if (this.members.size === 0) {
       this.stop();
       this.onEmpty(this);
@@ -115,9 +119,19 @@ export class Room {
     this.broadcastRoster();
   }
 
-  setBots(on: boolean) {
+  setBots(on: boolean, by?: Member) {
+    if (by && by.id !== this.hostId) return;
     if (on === this.bots) return;
     this.bots = on;
+    this.broadcastRoster();
+  }
+
+  /** the host starts the race now with everyone who is ready (the host rides too) */
+  startNow(m: Member) {
+    if (m.id !== this.hostId || this.phase !== "lobby") return;
+    m.ready = true;
+    this.lobbyEnd = 0;
+    this.startCountdown();
     this.broadcastRoster();
   }
 
@@ -154,9 +168,17 @@ export class Room {
   // ---------- phases ----------
   private checkReady() {
     const all = [...this.members.values()];
-    const allReady = all.length > 0 && all.every((m) => m.ready);
-    if (this.phase === "lobby" && allReady) this.startCountdown();
-    else if (this.phase === "countdown" && !allReady) { this.phase = "lobby"; this.racers.clear(); }
+    const ready = all.filter((m) => m.ready).length;
+    if (this.phase === "lobby") {
+      if (all.length > 0 && ready === all.length) { this.lobbyEnd = 0; this.startCountdown(); }
+      else if (ready >= 2 && ready * 2 >= all.length) {
+        if (!this.lobbyEnd) this.lobbyEnd = this.tick + LOBBY_WAIT_SECONDS * TICK_RATE;
+      } else this.lobbyEnd = 0;
+    } else if (this.phase === "countdown") {
+      // a rider who backs out during the countdown sits this race out
+      for (const m of all) if (!m.ready) this.racers.delete(m.id);
+      if (![...this.racers.values()].some((r) => !r.bot)) { this.phase = "lobby"; this.racers.clear(); this.checkReady(); }
+    }
   }
 
   private startCountdown() {
@@ -199,7 +221,14 @@ export class Room {
   }
 
   private advancePhase() {
-    if (this.phase === "lobby" || this.tick < this.phaseEnd) return;
+    if (this.phase === "lobby") {
+      if (this.lobbyEnd && this.tick >= this.lobbyEnd) {
+        this.lobbyEnd = 0;
+        if ([...this.members.values()].some((m) => m.ready)) { this.startCountdown(); this.broadcastRoster(); }
+      }
+      return;
+    }
+    if (this.tick < this.phaseEnd) return;
     if (this.phase === "countdown") {
       this.phase = "race";
       this.raceStart = this.tick;
@@ -211,6 +240,7 @@ export class Room {
       this.phase = "lobby";
       this.racers.clear();
       for (const m of this.members.values()) m.ready = false;
+      this.lobbyEnd = 0;
     }
     this.broadcastRoster();
   }
@@ -246,6 +276,7 @@ export class Room {
         const draft = draftFactor(sled, all.filter((o) => o !== r).map((o) => o.st));
         const flipsBefore = sled.flips;
         stepSled(c, sled, r.brain.input(c, sled, DT), DT, null, draft);
+        bumpRiders(sled, all.filter((o) => o !== r).map((o) => o.st));
         if (sled.flips !== flipsBefore) r.flips = sled.flips;
         r.st = {
           s: sled.s, x: sled.x, y: sled.y, vx: sled.vx, speed: sled.speed, flip: sled.flip, coins: sled.coins,
@@ -283,7 +314,8 @@ export class Room {
     });
     for (const r of this.racers.values()) if (r.bot) players.push({ id: r.id, name: r.name, bot: true, color: r.color, skin: r.skin, ready: true, racing: true, lane: r.lane });
     const clock = this.phase === "race" ? (this.tick - this.raceStart) / TICK_RATE : Math.max(0, (this.phaseEnd - this.tick) / TICK_RATE);
-    return { t: "roster", phase: this.phase, clock, bots: this.bots, seed: this.seed, players, results: this.phase === "results" ? this.results : null };
+    const autoStart = this.phase === "lobby" && this.lobbyEnd ? Math.max(0, (this.lobbyEnd - this.tick) / TICK_RATE) : null;
+    return { t: "roster", phase: this.phase, clock, bots: this.bots, seed: this.seed, players, results: this.phase === "results" ? this.results : null, host: this.hostId, autoStart };
   }
 
   broadcastRoster() { this.broadcast(this.rosterMsg()); }
@@ -300,7 +332,8 @@ export class Room {
   onJson(m: Member, msg: unknown) {
     const o = msg as { t?: unknown; on?: unknown; id?: unknown; n?: unknown };
     if (o?.t === "ready" && typeof o.on === "boolean") this.setReady(m, o.on);
-    else if (o?.t === "bots" && typeof o.on === "boolean") this.setBots(o.on);
+    else if (o?.t === "bots" && typeof o.on === "boolean") this.setBots(o.on, m);
+    else if (o?.t === "start") this.startNow(m);
     else if (o?.t === "skin" && typeof o.id === "number") this.setSkin(m, o.id);
     else if (o?.t === "flips" && typeof o.n === "number") this.setFlips(m, o.n);
   }

@@ -38,13 +38,14 @@
         <ol id="lobby-list"></ol>
         <div class="lobby-actions">
           <button id="ready-btn" type="button">Ready</button>
+          <button id="start-btn" type="button">Start now</button>
         </div>
         <div id="sled-pick">
           <div class="pick-head">Your sled <span id="wallet"></span></div>
           <div id="skins"></div>
         </div>
         <div class="lobby-foot">
-          <label class="check small"><input id="bots" type="checkbox" /> Computer racers <span class="muted">(fill the start line to 4, for everyone)</span></label>
+          <label class="check small" id="bots-row"><input id="bots" type="checkbox" /> Computer racers <span class="muted" id="bots-note">(fill the start line to 4, for everyone)</span></label>
           <button id="lobby-settings" type="button">Controls &amp; settings</button>
         </div>
       </div>
@@ -52,7 +53,8 @@
 
     <div id="help">
       <p><b>Goal:</b> first to the finish line. Dodge trees, rocks and snowmen. Hop over logs.</p>
-      <p><b>Speed:</b> hold jump in the air to backflip, and let go before you land, upright, for a boost. Tuck on clear stretches to go faster, but you can't steer while tucked. Every coin gives a small push, and riding right behind someone lets you draft.</p>
+      <p><b>Speed:</b> hold jump in the air to backflip, and let go before you land, upright, for a boost. Tuck on clear stretches to go faster, but you can't steer while tucked. Every coin gives a small push, and riding right behind someone lets you draft. Bumping into another rider slows you both down.</p>
+      <p><b>Lobby:</b> the race starts when everyone is ready. Once at least two riders and half the lobby are ready, it starts by itself after 15 seconds, and the host (the first one in) can start it right away.</p>
       <p class="desk-only"><b>Keys:</b> A and D or the arrow keys steer. Space (or W, or a click) hops; hold it in the air to flip. S, Down or Shift tucks.</p>
       <p class="touch-only"><b>Phone:</b> drag on the left half to steer, or turn on tilt below. Hold the right half to hop and flip. Hold TUCK, bottom left, to tuck.</p>
       <label class="setting">Steering <span id="sens-label"></span>

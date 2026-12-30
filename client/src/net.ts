@@ -24,6 +24,9 @@ export class RaceNet {
   bots = false;
   seed = 0;
   results: ResultRow[] | null = null;
+  host = 0;
+  /** performance.now() when the lobby starts the race with whoever is ready, or 0 */
+  autoStartAt = 0;
   /** performance.now() when the countdown or results end, or when the race started */
   phaseEndsAt = 0;
   raceStartAt = 0;
@@ -76,6 +79,7 @@ export class RaceNet {
       const now = performance.now();
       if (m.seed !== this.seed) { this.buffer = []; this.lastTick = -1; }
       this.roster = m.players; this.phase = m.phase; this.bots = m.bots; this.seed = m.seed; this.results = m.results;
+      this.host = m.host; this.autoStartAt = m.autoStart !== null ? now + m.autoStart * 1000 : 0;
       if (m.phase === "race") this.raceStartAt = now - m.clock * 1000;
       else this.phaseEndsAt = now + m.clock * 1000;
       this.onRoster?.(m);
@@ -139,6 +143,8 @@ export class RaceNet {
   }
   setReady(on: boolean) { this.sendJson({ t: "ready", on }); }
   setBots(on: boolean) { this.sendJson({ t: "bots", on }); }
+  startNow() { this.sendJson({ t: "start" }); }
+  get isHost() { return this.id === this.host; }
   setSkin(id: number) { this.sendJson({ t: "skin", id }); }
   sendFlips(n: number) { this.sendJson({ t: "flips", n }); }
   get me() { return this.roster.find((p) => p.id === this.id); }

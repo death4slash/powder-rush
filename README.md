@@ -16,6 +16,8 @@ Built on the same setup as Warplanes: Vite + TypeScript + Three.js in the browse
 - A hop only flips if you let go and press again in the air, so a long press on a hop doesn't crash you.
 - After a crash you blink for a moment and pass through obstacles, so one mistake doesn't chain into five.
 - Ride 2 to 16 m behind someone, in their line, to draft.
+- Bumping into another rider slows you both down: the one who runs into the other drops to 70% of the slower speed, the one who gets hit loses 15%, and both get pushed apart.
+- Lobby: the first rider in is the host. The race starts when everyone is ready; once two or more riders and half the lobby are ready it starts by itself after 15 s, and the host can press Start now. Anyone who joins mid-race watches and rides the next one.
 - Tuck (S, Down or Shift; TUCK on phones) for a higher top speed, but no steering while tucked.
 - Every coin gives a small push (+0.6 m/s).
 - Coins add up across races (saved in the browser) and unlock 5 more sleds at 60, 150, 300, 500 and 900.

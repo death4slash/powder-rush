@@ -1,7 +1,7 @@
 // Checks for the course and sled physics: node --experimental-strip-types shared/sled.test.ts
 import assert from "node:assert/strict";
 import { Course, HALF_WIDTH } from "./course.ts";
-import { newSled, stepSled, type SledEvent, IDLE } from "./sled.ts";
+import { newSled, stepSled, bumpRiders, type SledEvent, IDLE } from "./sled.ts";
 import { BotBrain } from "./bot.ts";
 
 const DT = 1 / 60;
@@ -73,6 +73,29 @@ for (let s = 0; s < a.length; s += 10) assert.ok(a.ground(s + 10, 0) < a.ground(
   const ev: SledEvent[] = [];
   stepSled(a, st, IDLE, DT, ev);
   if (ev.some((e) => e.type === "coin")) assert.ok(st.speed > 20.4, `coin push ${st.speed}`);
+}
+
+// riders who touch slow each other down, both of them
+{
+  const c = new Course(11);
+  const back = newSled(c, 0), front = newSled(c, 0.3);
+  back.s = 200; front.s = 201.2; back.speed = 30; front.speed = 26;
+  back.y = c.ground(back.s, back.x); front.y = c.ground(front.s, front.x);
+  const view = (o: typeof back) => ({ s: o.s, x: o.x, y: o.y, speed: o.speed, flags: 0 });
+  const evB: SledEvent[] = [];
+  assert.ok(bumpRiders(back, [view(front)], evB), "the one behind bumps");
+  assert.ok(back.speed < 26 * 0.75, `rear rider slowed to ${back.speed.toFixed(1)}`);
+  assert.ok(evB.some((e) => e.type === "bump"));
+  assert.ok(bumpRiders(front, [{ s: 200, x: 0, y: back.y, speed: 30, flags: 0 }]), "the one in front gets hit");
+  assert.ok(front.speed < 26 && front.speed > 20, `front rider slowed to ${front.speed.toFixed(1)}`);
+  assert.ok(Math.sign(back.vx) !== Math.sign(front.vx) && back.vx !== 0, "pushed apart");
+  assert.ok(!bumpRiders(back, [view(front)]), "cooldown stops a double bump");
+  const far = newSled(c, 5); far.s = 200; far.speed = 30; far.y = c.ground(200, 5);
+  assert.ok(!bumpRiders(far, [{ s: 200, x: 0, y: back.y, speed: 30, flags: 0 }]), "no bump from a lane away");
+  const ghost = newSled(c, 0); ghost.s = 200; ghost.speed = 30; ghost.y = back.y;
+  assert.ok(!bumpRiders(ghost, [{ s: 200.5, x: 0, y: back.y, speed: 20, flags: 16 }]), "no bump with a rider who just crashed");
+  const flyer = newSled(c, 0); flyer.s = 200; flyer.speed = 30; flyer.y = back.y + 2;
+  assert.ok(!bumpRiders(flyer, [{ s: 200.5, x: 0, y: back.y, speed: 20, flags: 0 }]), "jump over someone");
 }
 
 // bots finish every course in a sensible time

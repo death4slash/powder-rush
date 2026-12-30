@@ -72,6 +72,44 @@ console.log("results:", res.map((r) => `${r.place}. ${r.name} ${r.time?.toFixed(
   r2.stop();
 }
 
+// the lobby: a host, a start-now button, and an auto start once half are ready
+{
+  const box: ServerJson[] = [];
+  const cn = () => ({ send: (d: string | ArrayBuffer) => { if (typeof d === "string") box.push(JSON.parse(d)); }, isOpen: () => true });
+  const r3 = new Room("l", () => {}, { autoStart: false });
+  const h = r3.join(cn(), "Host")!, p2 = r3.join(cn(), "Two")!, p3 = r3.join(cn(), "Three")!;
+  const roster = () => box.filter((m): m is RosterMsg => m.t === "roster").at(-1)!;
+  assert.equal(roster().host, h.id, "first in is the host");
+  r3.onJson(p2, { t: "bots", on: true });
+  assert.equal(r3.bots, false, "only the host switches computer racers");
+  r3.onJson(h, { t: "bots", on: true });
+  assert.equal(r3.bots, true);
+  r3.onJson(h, { t: "bots", on: false });
+  r3.onJson(p2, { t: "start" });
+  assert.equal(r3.phase, "lobby", "only the host starts early");
+  r3.setReady(p2, true);
+  assert.equal(roster().autoStart, null, "1 of 3 ready: no timer yet");
+  r3.setReady(p3, true);
+  assert.ok(roster().autoStart! > 14, "2 of 3 ready: the timer starts");
+  r3.setReady(p3, false);
+  assert.equal(roster().autoStart, null, "timer stops when it drops below half");
+  r3.setReady(p3, true);
+  for (let i = 0; i < 15 * TICK_RATE + 2; i++) r3.step();
+  assert.equal(r3.phase, "countdown", "auto start after the wait");
+  assert.ok(!r3.racers.has(h.id) && r3.racers.has(p2.id) && r3.racers.has(p3.id), "only the ready riders race");
+  r3.setReady(p3, false);
+  assert.ok(!r3.racers.has(p3.id) && r3.phase === "countdown", "backing out in the countdown sits this race out");
+  r3.setReady(p2, false);
+  assert.equal(r3.phase, "lobby", "nobody left: back to the lobby");
+  r3.setReady(p2, true);
+  r3.onJson(h, { t: "start" });
+  assert.equal(r3.phase, "countdown", "host starts now");
+  assert.ok(r3.racers.has(h.id) && r3.racers.has(p2.id) && !r3.racers.has(p3.id), "host rides, the unready one waits");
+  r3.leave(h);
+  assert.equal(roster().host, p2.id, "host passes on when they leave");
+  r3.stop();
+}
+
 // results go back to the lobby and everyone readies up again
 while (room.phase === "results") room.step();
 assert.equal(room.phase, "lobby");

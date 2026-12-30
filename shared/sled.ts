@@ -24,6 +24,14 @@ export const SLED = {
   coinKick: 0.6, // m/s for every coin picked up
   tuckDrag: 0.7, // tucked in, the wind holds you back less: top speed ~38 m/s instead of ~31
   tuckAccel: 1,
+  // riders bumping into each other
+  bumpReachX: 1.05, // side to side, about two sled halves
+  bumpReachS: 1.9, // front to back, about a sled length
+  bumpReachY: 1.0, // one in the air passes over one on the snow
+  bumpLossBehind: 0.7, // the one who runs into the other drops to this share of the slower speed
+  bumpLossAhead: 0.85, // the one who gets hit loses some speed too
+  bumpPush: 4.5, // m/s sideways, apart
+  bumpCooldown: 0.6,
 } as const;
 
 const TAU = Math.PI * 2;
@@ -62,6 +70,9 @@ export interface SledState {
   coins: number;
   flips: number;
   crashes: number;
+  /** seconds before this rider can bump into someone again */
+  bump: number;
+  bumps: number;
   /** one flag per coin of the course */
   collected: Uint8Array;
 }
@@ -72,6 +83,7 @@ export type SledEvent =
   | { type: "land"; flips: number }
   | { type: "crash"; why: "obstacle" | "landing" }
   | { type: "coin"; index: number }
+  | { type: "bump"; from: number }
   | { type: "finish" };
 
 export function newSled(course: Course, x = 0): SledState {
@@ -79,13 +91,46 @@ export function newSled(course: Course, x = 0): SledState {
     s: 0, x, y: course.ground(0, x), vx: 0, vy: 0, speed: 0,
     air: false, onRamp: false, flip: 0, flipVel: 0, flipArmed: false, tuck: false,
     crash: 0, ghost: 0, boost: 0, airTime: 0, airPredict: 0, jumpHeld: false,
-    finished: false, coins: 0, flips: 0, crashes: 0,
+    finished: false, coins: 0, flips: 0, crashes: 0, bump: 0, bumps: 0,
     collected: new Uint8Array(course.coins.length),
   };
 }
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 const approach = (v: number, target: number, rate: number) => v + clamp(target - v, -rate, rate);
+
+// the flag bits other riders carry (same numbers as protocol.ts)
+const OTHER_CRASH = 2, OTHER_FINISHED = 8, OTHER_GHOST = 16;
+
+/**
+ * Riders who touch slow each other down. Each browser runs this for its own sled
+ * against where it sees everyone else, and the server runs it for the bots, so both
+ * riders in a bump slow down. Returns true on a bump.
+ */
+export function bumpRiders(
+  st: SledState,
+  others: Iterable<{ s: number; x: number; y: number; speed: number; flags: number }>,
+  events: SledEvent[] | null = null,
+): boolean {
+  if (st.bump > 0 || st.ghost > 0 || st.crash > 0 || st.finished) return false;
+  for (const o of others) {
+    if (o.flags & (OTHER_CRASH | OTHER_FINISHED | OTHER_GHOST)) continue;
+    const ds = o.s - st.s, dx = st.x - o.x;
+    if (Math.abs(ds) > SLED.bumpReachS || Math.abs(dx) > SLED.bumpReachX || Math.abs(st.y - o.y) > SLED.bumpReachY) continue;
+    if (ds > 0) st.speed = Math.min(st.speed, o.speed) * SLED.bumpLossBehind; // ran into them
+    else st.speed *= SLED.bumpLossAhead; // got hit from behind
+    const side = dx !== 0 ? Math.sign(dx) : st.x >= 0 ? -1 : 1;
+    st.vx = side * SLED.bumpPush;
+    st.x = Math.max(-HALF_WIDTH, Math.min(HALF_WIDTH, st.x + side * 0.3));
+    st.boost = 0;
+    st.tuck = false;
+    st.bump = SLED.bumpCooldown;
+    st.bumps++;
+    events?.push({ type: "bump", from: side });
+    return true;
+  }
+  return false;
+}
 
 /** 0..1: how much someone ahead is shielding you from the wind */
 export function draftFactor(me: { s: number; x: number }, others: Iterable<{ s: number; x: number }>): number {
@@ -106,6 +151,7 @@ export function stepSled(c: Course, st: SledState, input: SledInput, dt: number,
   st.crash = Math.max(0, st.crash - dt);
   st.ghost = Math.max(0, st.ghost - dt);
   st.boost = Math.max(0, st.boost - dt);
+  st.bump = Math.max(0, st.bump - dt);
   const control = st.crash <= 0 && !st.finished;
   st.tuck = !!input.tuck && control && !st.air;
   const steer = control && !st.tuck ? clamp(input.steer, -1, 1) : 0;
