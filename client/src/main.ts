@@ -608,7 +608,8 @@ async function start() {
         renderScale = thermal >= 3 ? 0.5 : thermal === 2 ? 0.6 : controls.isTouch ? 0.75 : 1;
         resize();
       });
-      attach(new RaceNet({ url: socketUrl(true), room: d.instanceId.replace(/[^\w-]/g, "").slice(0, 64), name: d.username, touch, skin: profile.skin }));
+      const name = d.username ?? `Rider ${Math.floor(Math.random() * 900 + 100)}`;
+      attach(new RaceNet({ url: socketUrl(true), room: d.instanceId.replace(/[^\w-]/g, "").slice(0, 64), name, touch, skin: profile.skin }));
     } catch (err) {
       console.warn("Discord login failed, practising offline", err);
       attach(new RaceNet({ url: null, room: "practice", name: "You", touch, skin: profile.skin }));
